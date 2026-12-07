@@ -7,13 +7,15 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const registry = new HostRegistry();
 
-  if (config.defaultHost) {
-    registry.add(config.defaultHost);
-    console.error(
-      `Default host '${config.defaultHost.name}' (${config.defaultHost.host}:${config.defaultHost.port}) configured`
-    );
+  for (const host of config.hosts) {
+    registry.add(host);
+    console.error(`Host '${host.name}' (${host.host}:${host.port}) configured`);
+  }
+
+  if (config.hosts.length === 0) {
+    console.error('No hosts configured; use add_host to connect at runtime.');
   } else {
-    console.error('No default host configured; use add_host to connect at runtime.');
+    console.error(`Default host: '${config.defaultHostName}'`);
   }
 
   const server = createServer(config, registry);

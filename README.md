@@ -87,29 +87,45 @@ pnpm run build
 1. **系统环境变量**（最高优先级）
 2. 安装目录下的 **`.env` 文件**（从产物所在目录向上查找，与启动目录无关）
 
-示例 `.env`：
+示例 `.env`（**多主机**，推荐）：
 
 ```env
-# 默认 SSH 主机（可选；不配置则只能通过 add_host 工具动态添加）
+# 按编号连续填写，从 1 开始；遇到缺失编号即停止扫描。名称必须唯一。
+SSH_HOST_1_NAME=h3c
+SSH_HOST_1_HOST=10.43.28.12
+SSH_HOST_1_PORT=22022
+SSH_HOST_1_USER=user
+SSH_HOST_1_PASSWORD=your_password
+
+SSH_HOST_2_NAME=nas
+SSH_HOST_2_HOST=192.168.1.20
+SSH_HOST_2_PORT=22
+SSH_HOST_2_USER=root
+# 认证方式：_PASSWORD 与 _PRIVATE_KEY_PATH 二选一
+SSH_HOST_2_PRIVATE_KEY_PATH=C:\Users\you\.ssh\id_ed25519
+# SSH_HOST_2_PASSPHRASE=
+```
+
+单台主机的旧格式仍然兼容（不配置 `SSH_HOST_N_*` 时可用）：
+
+```env
 SSH_DEFAULT_NAME=default
 SSH_DEFAULT_HOST=10.43.28.12
 SSH_DEFAULT_PORT=22
 SSH_DEFAULT_USER=root
-
-# 认证方式：密码 与 私钥 二选一
 SSH_DEFAULT_PASSWORD=your_password
-# SSH_DEFAULT_PRIVATE_KEY_PATH=C:\Users\you\.ssh\id_ed25519
-# SSH_DEFAULT_PASSPHRASE=
 ```
+
+两种格式同时存在时都会注册；`SSH_DEFAULT_*` 优先作为“调用工具时不传 `host` 参数”的默认目标，否则用第一台编号主机。
 
 也可以在启动 Claude Code 前用 PowerShell 设置：
 
 ```powershell
-$env:SSH_DEFAULT_NAME = "default"
-$env:SSH_DEFAULT_HOST = "10.43.28.12"
-$env:SSH_DEFAULT_PORT = "22022"
-$env:SSH_DEFAULT_USER = "root"
-$env:SSH_DEFAULT_PASSWORD = "your_password"
+$env:SSH_HOST_1_NAME = "h3c"
+$env:SSH_HOST_1_HOST = "10.43.28.12"
+$env:SSH_HOST_1_PORT = "22022"
+$env:SSH_HOST_1_USER = "user"
+$env:SSH_HOST_1_PASSWORD = "your_password"
 
 claude
 ```

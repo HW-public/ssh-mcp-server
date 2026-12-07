@@ -6,8 +6,8 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/index.ts` | 入口：加载配置 → 创建 `HostRegistry` → 挂 `StdioServerTransport` |
-| `src/config.ts` | 从产物所在目录向上查找 `.env` 并加载（真实环境变量优先），解析 `SSH_DEFAULT_*` 为默认主机 |
+| `src/index.ts` | 入口：加载配置 → 逐台注册主机 → 挂 `StdioServerTransport` |
+| `src/config.ts` | 从产物所在目录向上查找 `.env` 并加载（真实环境变量优先），解析多主机 `SSH_HOST_N_*` 与旧版 `SSH_DEFAULT_*`，重名直接报错 |
 | `src/server.ts` | 5 个 Tool 的 schema 定义与 `CallTool` 分发；错误统一包成 `isError: true` 返回，不 crash |
 | `src/ssh/types.ts` | `SSHHostConfig` / `HostInfo` / `ExecResult` 类型 |
 | `src/ssh/client.ts` | ssh2 封装：`connect` / `execCommand` / `sftpUpload` / `sftpDownload` / `withConnection` |

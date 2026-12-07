@@ -87,29 +87,46 @@ Two ways, priority order:
 1. **System environment variables** (highest priority)
 2. **`.env` file** next to (or above) the bundle — resolved from the artifact's own directory, independent of the working directory
 
-Example `.env`:
+Example `.env` (**multiple hosts**, recommended):
 
 ```env
-# Default SSH host (optional; without it, use the add_host tool at runtime)
+# Numbered contiguously from 1; scanning stops at the first missing index.
+# Names must be unique.
+SSH_HOST_1_NAME=h3c
+SSH_HOST_1_HOST=10.43.28.12
+SSH_HOST_1_PORT=22022
+SSH_HOST_1_USER=user
+SSH_HOST_1_PASSWORD=your_password
+
+SSH_HOST_2_NAME=nas
+SSH_HOST_2_HOST=192.168.1.20
+SSH_HOST_2_PORT=22
+SSH_HOST_2_USER=root
+# Authentication: _PASSWORD OR _PRIVATE_KEY_PATH
+SSH_HOST_2_PRIVATE_KEY_PATH=C:\Users\you\.ssh\id_ed25519
+# SSH_HOST_2_PASSPHRASE=
+```
+
+The legacy single-host format still works (when no `SSH_HOST_N_*` is set):
+
+```env
 SSH_DEFAULT_NAME=default
 SSH_DEFAULT_HOST=10.43.28.12
 SSH_DEFAULT_PORT=22
 SSH_DEFAULT_USER=root
-
-# Authentication: password OR private key
 SSH_DEFAULT_PASSWORD=your_password
-# SSH_DEFAULT_PRIVATE_KEY_PATH=C:\Users\you\.ssh\id_ed25519
-# SSH_DEFAULT_PASSPHRASE=
 ```
+
+When both formats are present, all hosts are registered; `SSH_DEFAULT_*` takes precedence as the default target for tool calls without an explicit `host`, otherwise the first numbered host is used.
 
 Or set them in PowerShell before starting Claude Code:
 
 ```powershell
-$env:SSH_DEFAULT_NAME = "default"
-$env:SSH_DEFAULT_HOST = "10.43.28.12"
-$env:SSH_DEFAULT_PORT = "22022"
-$env:SSH_DEFAULT_USER = "root"
-$env:SSH_DEFAULT_PASSWORD = "your_password"
+$env:SSH_HOST_1_NAME = "h3c"
+$env:SSH_HOST_1_HOST = "10.43.28.12"
+$env:SSH_HOST_1_PORT = "22022"
+$env:SSH_HOST_1_USER = "user"
+$env:SSH_HOST_1_PASSWORD = "your_password"
 
 claude
 ```
