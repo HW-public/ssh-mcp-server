@@ -5,9 +5,15 @@
 
 .DESCRIPTION
   Installs the prebuilt single-file bundle: copies (or downloads) index.mjs,
-  creates a .env, registers the server in .mcp.json and enables it in
-  settings.local.json. Idempotent — safe to re-run. Original config files
-  are backed up to *.bak before modification.
+  creates a .env, registers the server and enables it in settings.local.json.
+  Idempotent and upgrade-aware — safe to re-run.
+
+  Upgrade behavior:
+    - An existing legacy .env (SSH_DEFAULT_* only) is migrated in place to the
+      numbered multi-host format (SSH_HOST_1_*), with a .env.bak backup.
+    - If "ssh-mcp-server" is already registered at the top level of
+      ~/.claude.json, that entry is updated instead of adding a duplicate to
+      ~/.mcp.json.
 
   Two modes:
     1. Run from a cloned repo — uses the local dist/bundle/index.mjs.
@@ -27,7 +33,8 @@ param(
   [string]$DownloadUrl = 'https://github.com/HW-public/ssh-mcp-server/releases/latest/download/index.mjs',
   [string]$EnvTemplateUrl = 'https://cdn.jsdelivr.net/gh/HW-public/ssh-mcp-server@main/.env.example',
   [string]$McpConfigPath = (Join-Path $env:USERPROFILE '.mcp.json'),
-  [string]$SettingsPath = (Join-Path $env:USERPROFILE '.claude\settings.local.json')
+  [string]$SettingsPath = (Join-Path $env:USERPROFILE '.claude\settings.local.json'),
+  [string]$ClaudeConfigPath = (Join-Path $env:USERPROFILE '.claude.json')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,55 +98,140 @@ if (-not (Test-Path $envFile)) {
   }
 } else {
   Write-Host "[ok] .env already exists, kept as-is" -ForegroundColor Green
+
+  # --- 2b. Migrate legacy SSH_DEFAULT_* config to multi-host SSH_HOST_1_* ---
+  $envLines = Get-Content $envFile
+  $hasNumbered = $envLines | Where-Object { $_ -match '^\s*SSH_HOST_\d+_HOST\s*=' }
+  $hasLegacy = $envLines | Where-Object { $_ -match '^\s*SSH_DEFAULT_HOST\s*=' }
+
+  if ($hasLegacy -and -not $hasNumbered) {
+    Copy-Item $envFile "$envFile.bak" -Force
+    $migrated = @()
+    $migrated += '# Migrated from legacy SSH_DEFAULT_* format by install.ps1'
+    foreach ($line in $envLines) {
+      if ($line -match '^\s*SSH_DEFAULT_(\w+)\s*=\s*(.*)$') {
+        $key = $Matches[1]
+        $value = $Matches[2]
+        $migrated += "SSH_HOST_1_$key=$value"
+      } elseif ($line.Trim()) {
+        $migrated += $line
+      }
+    }
+    [System.IO.File]::WriteAllLines($envFile, $migrated, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "[ok] Migrated .env from SSH_DEFAULT_* to SSH_HOST_1_* (backup: $envFile.bak)" -ForegroundColor Green
+  } elseif ($hasLegacy) {
+    Write-Host "[!] .env has both SSH_HOST_N_* and legacy SSH_DEFAULT_*; left unchanged" -ForegroundColor Yellow
+  }
 }
 
-# --- 3. Register in .mcp.json --------------------------------------------------
-$mcp = Read-JsonOrDefault $McpConfigPath ([pscustomobject]@{ mcpServers = [pscustomobject]@{} })
-if (-not $mcp.mcpServers) {
-  $mcp | Add-Member -Force -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
-}
-
+# --- 3. Register the server (upgrade-aware) -------------------------------------
+# If ~/.claude.json already has a top-level ssh-mcp-server entry (a manual or
+# previous-version setup), update that one instead of adding a duplicate to
+# ~/.mcp.json — two registrations of one server cause tool collisions.
 $entry = [pscustomobject]@{
+  type    = 'stdio'
   command = 'node'
   args    = @($target)
 }
 
-if (Test-Path $McpConfigPath) {
-  Copy-Item $McpConfigPath "$McpConfigPath.bak" -Force
+$registeredIn = $null
+if (Test-Path $ClaudeConfigPath) {
+  $raw = Get-Content $ClaudeConfigPath -Raw
+  if ($raw -and $raw.Trim()) {
+    $claudeCfg = $raw | ConvertFrom-Json
+    $hasEntry = $claudeCfg.mcpServers -and $claudeCfg.mcpServers.PSObject.Properties['ssh-mcp-server']
+    if ($hasEntry) {
+      Copy-Item $ClaudeConfigPath "$ClaudeConfigPath.bak" -Force
+      # Replace the whole entry object (assigning to .Value on an existing
+      # NoteProperty is silently ignored in PowerShell 5.1).
+      $claudeCfg.mcpServers.PSObject.Properties.Remove('ssh-mcp-server')
+      $claudeCfg.mcpServers | Add-Member -NotePropertyName 'ssh-mcp-server' -NotePropertyValue $entry
+      $json = $claudeCfg | ConvertTo-Json -Depth 100
+      [System.IO.File]::WriteAllText($ClaudeConfigPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+      $registeredIn = $ClaudeConfigPath
+      Write-Host "[ok] Updated existing ssh-mcp-server entry in $ClaudeConfigPath (backup: $ClaudeConfigPath.bak)" -ForegroundColor Green
+    }
+  }
 }
 
-$servers = $mcp.mcpServers
-$existing = $servers.PSObject.Properties['ssh-mcp-server']
-if ($existing) {
-  $existing.Value = $entry
-} else {
+if (-not $registeredIn) {
+  $mcp = Read-JsonOrDefault $McpConfigPath ([pscustomobject]@{ mcpServers = [pscustomobject]@{} })
+  if (-not $mcp.mcpServers) {
+    $mcp | Add-Member -Force -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+  }
+
+  if (Test-Path $McpConfigPath) {
+    Copy-Item $McpConfigPath "$McpConfigPath.bak" -Force
+  }
+
+  $servers = $mcp.mcpServers
+  if ($servers.PSObject.Properties['ssh-mcp-server']) {
+    $servers.PSObject.Properties.Remove('ssh-mcp-server')
+  }
   $servers | Add-Member -NotePropertyName 'ssh-mcp-server' -NotePropertyValue $entry
+
+  Write-JsonNoBom $McpConfigPath $mcp
+  $registeredIn = $McpConfigPath
+  Write-Host "[ok] Registered ssh-mcp-server in $McpConfigPath (backup: $McpConfigPath.bak)" -ForegroundColor Green
 }
 
-Write-JsonNoBom $McpConfigPath $mcp
-Write-Host "[ok] Registered ssh-mcp-server in $McpConfigPath (backup: $McpConfigPath.bak)" -ForegroundColor Green
+# Drop a stale ssh-mcp-server entry from .mcp.json when .claude.json owns it.
+if ($registeredIn -eq $ClaudeConfigPath -and (Test-Path $McpConfigPath)) {
+  $rawMcp = Get-Content $McpConfigPath -Raw
+  if ($rawMcp -and $rawMcp.Trim()) {
+    $staleMcp = $rawMcp | ConvertFrom-Json
+    if ($staleMcp.mcpServers -and $staleMcp.mcpServers.PSObject.Properties['ssh-mcp-server']) {
+      Copy-Item $McpConfigPath "$McpConfigPath.bak" -Force
+      $staleMcp.mcpServers.PSObject.Properties.Remove('ssh-mcp-server')
+      Write-JsonNoBom $McpConfigPath $staleMcp
+      Write-Host "[ok] Removed duplicate ssh-mcp-server from $McpConfigPath" -ForegroundColor Green
+    }
+  }
 
-# --- 4. Enable in settings.local.json -------------------------------------------
-$settings = Read-JsonOrDefault $SettingsPath ([pscustomobject]@{})
-$enabled = @()
-if ($settings.enabledMcpjsonServers) {
-  $enabled = @($settings.enabledMcpjsonServers)
-}
-
-if ($enabled -notcontains 'ssh-mcp-server') {
+  # enabledMcpjsonServers only governs .mcp.json; drop the now-dangling name.
   if (Test-Path $SettingsPath) {
-    Copy-Item $SettingsPath "$SettingsPath.bak" -Force
+    $rawSettings = Get-Content $SettingsPath -Raw
+    if ($rawSettings -and $rawSettings.Trim()) {
+      $staleSettings = $rawSettings | ConvertFrom-Json
+      $names = @()
+      if ($staleSettings.enabledMcpjsonServers) { $names = @($staleSettings.enabledMcpjsonServers) }
+      if ($names -contains 'ssh-mcp-server') {
+        Copy-Item $SettingsPath "$SettingsPath.bak" -Force
+        $staleSettings.enabledMcpjsonServers = @($names | Where-Object { $_ -ne 'ssh-mcp-server' })
+        Write-JsonNoBom $SettingsPath $staleSettings
+        Write-Host "[ok] Removed dangling ssh-mcp-server from enabledMcpjsonServers in $SettingsPath" -ForegroundColor Green
+      }
+    }
   }
-  $enabled += 'ssh-mcp-server'
-  if ($settings.PSObject.Properties['enabledMcpjsonServers']) {
-    $settings.enabledMcpjsonServers = $enabled
-  } else {
-    $settings | Add-Member -NotePropertyName enabledMcpjsonServers -NotePropertyValue $enabled
-  }
-  Write-JsonNoBom $SettingsPath $settings
-  Write-Host "[ok] Enabled ssh-mcp-server in $SettingsPath" -ForegroundColor Green
+}
+
+# --- 4. Enable in settings.local.json (only for .mcp.json registration) ----------
+# enabledMcpjsonServers governs .mcp.json servers only; a top-level entry in
+# ~/.claude.json is enabled by virtue of being there.
+if ($registeredIn -ne $McpConfigPath) {
+  Write-Host "[ok] $registeredIn is a user-scope config, no settings enable needed" -ForegroundColor Green
 } else {
-  Write-Host "[ok] ssh-mcp-server already enabled in settings" -ForegroundColor Green
+  $settings = Read-JsonOrDefault $SettingsPath ([pscustomobject]@{})
+  $enabled = @()
+  if ($settings.enabledMcpjsonServers) {
+    $enabled = @($settings.enabledMcpjsonServers)
+  }
+
+  if ($enabled -notcontains 'ssh-mcp-server') {
+    if (Test-Path $SettingsPath) {
+      Copy-Item $SettingsPath "$SettingsPath.bak" -Force
+    }
+    $enabled += 'ssh-mcp-server'
+    if ($settings.PSObject.Properties['enabledMcpjsonServers']) {
+      $settings.enabledMcpjsonServers = $enabled
+    } else {
+      $settings | Add-Member -NotePropertyName enabledMcpjsonServers -NotePropertyValue $enabled
+    }
+    Write-JsonNoBom $SettingsPath $settings
+    Write-Host "[ok] Enabled ssh-mcp-server in $SettingsPath" -ForegroundColor Green
+  } else {
+    Write-Host "[ok] ssh-mcp-server already enabled in settings" -ForegroundColor Green
+  }
 }
 
 Write-Host ""
